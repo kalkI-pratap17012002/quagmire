@@ -1,0 +1,23 @@
+# Generated runtime artifacts (produced when running the phase scripts)
+scripts/*.csv
+scripts/*.json
+scripts/*.log
+scripts/*.pcap
+scripts/phase*_logs/
+data/*
+!data/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+riskengine-env/
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+*.swp

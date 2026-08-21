@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Risk-Aware Tarpit Dashboard</title>
+<style>
+  body { font-family: -apple-system, Helvetica, Arial, sans-serif; background: #12141a; color: #e6e6e6; margin: 0; padding: 20px; }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  .sub { color: #999; font-size: 13px; margin-bottom: 20px; }
+  .row { display: flex; gap: 20px; flex-wrap: wrap; }
+  .panel { background: #1b1e27; border: 1px solid #2a2e3a; border-radius: 8px; padding: 16px; margin-bottom: 20px; }
+  .graph { display: flex; gap: 24px; align-items: center; justify-content: center; padding: 20px 0; }
+  .node { width: 90px; height: 90px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+          flex-direction: column; font-size: 12px; font-weight: bold; color: #12141a; text-align: center; }
+  .node .ip { font-size: 10px; font-weight: normal; }
+  .tier-0 { background: #4caf50; }
+  .tier-1 { background: #ffd54f; }
+  .tier-2 { background: #ff9800; }
+  .tier-3 { background: #f44336; color: #fff; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a2e3a; }
+  th { color: #999; font-weight: normal; }
+  #events { max-height: 260px; overflow-y: auto; }
+  button { background: #4c8bf5; color: #fff; border: none; padding: 10px 18px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+  button:disabled { background: #444; cursor: default; }
+  .demo-result { margin-top: 14px; }
+  .demo-result table td:first-child { color: #999; }
+  .legend { font-size: 12px; color: #999; margin-top: 8px; }
+  .legend span { margin-right: 14px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+</style>
+</head>
+<body>
+  <h1>Risk-Aware Tarpit -- Live Dashboard</h1>
+  <div class="sub">Auto-refreshing every 2s. Node color = current enforcement tier for the most recent attack against it.</div>
+
+  <div class="panel">
+    <div class="graph" id="graph">(loading...)</div>
+    <div class="legend">
+      <span><span class="dot tier-0"></span>None</span>
+      <span><span class="dot tier-1"></span>Tier 1 (rate-limit)</span>
+      <span><span class="dot tier-2"></span>Tier 2 (tarpit)</span>
+      <span><span class="dot tier-3"></span>Tier 3 (tarpit + isolate)</span>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="panel" style="flex: 1; min-width: 320px;">
+      <h3>Live event feed</h3>
+      <div id="events">(loading...)</div>
+    </div>
+    <div class="panel" style="flex: 1; min-width: 260px;">
+      <h3>Current SYN rates per source</h3>
+      <table id="rates-table">
+        <thead><tr><th>Source</th><th>Target</th><th>Rate (SYN/s)</th></tr></thead>
+        <tbody id="rates"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3>Scripted demo</h3>
+    <div class="sub">Runs a baseline (no enforcement) scenario, then an intervention scenario, and compares them.</div>
+    <button id="run-demo-btn" onclick="runDemo()">Run Demo</button>
+    <div id="demo-result" class="demo-result"></div>
+  </div>
+
+<script>
+async function refresh() {
+  try {
+    const res = await fetch('/api/status');
+    const data = await res.json();
+    renderGraph(data.nodes);
+    renderEvents(data.events);
+    renderRates(data.rates);
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function renderGraph(nodes) {
+  const el = document.getElementById('graph');
+  el.innerHTML = nodes.map(n => `
+    <div class="node tier-${n.tier}">
+      <div>${n.name}</div>
+      <div class="ip">${n.ip || ''}</div>
+    </div>
+  `).join('');
+}
+
+function renderEvents(events) {
+  const el = document.getElementById('events');
+  if (!events.length) { el.innerHTML = '<div class="sub">No events yet.</div>'; return; }
+  el.innerHTML = '<table><thead><tr><th>Time</th><th>Type</th><th>Detail</th></tr></thead><tbody>' +
+    events.map(e => `<tr><td>${e.time}</td><td>${e.type}</td><td>${e.detail}</td></tr>`).join('') +
+    '</tbody></table>';
+}
+
+function renderRates(rates) {
+  const el = document.getElementById('rates');
+  const keys = Object.keys(rates);
+  if (!keys.length) { el.innerHTML = '<tr><td colspan="3" class="sub">No active sources.</td></tr>'; return; }
+  el.innerHTML = keys.map(k => {
+    const r = rates[k];
+    return `<tr><td>${r.source}</td><td>${r.target}</td><td>${r.rate.toFixed(1)}</td></tr>`;
+  }).join('');
+}
+
+async function runDemo() {
+  const btn = document.getElementById('run-demo-btn');
+  const resultEl = document.getElementById('demo-result');
+  btn.disabled = true;
+  btn.textContent = 'Running demo (~30s)...';
+  resultEl.innerHTML = '';
+  try {
+    const res = await fetch('/run-demo', { method: 'POST' });
+    const data = await res.json();
+    resultEl.innerHTML = `
+      <table>
+        <tr><td>Baseline connection success</td><td>${data.baseline.success_count}/${data.baseline.attempts} (${data.baseline.success_rate_pct}%)</td></tr>
+        <tr><td>Baseline avg connect time</td><td>${data.baseline.avg_time_s}s</td></tr>
+        <tr><td>Intervention connection success</td><td>${data.intervention.success_count}/${data.intervention.attempts} (${data.intervention.success_rate_pct}%)</td></tr>
+        <tr><td>Intervention avg connect time</td><td>${data.intervention.avg_time_s}s</td></tr>
+        <tr><td>Time to detection</td><td>${data.time_to_detection_s}s</td></tr>
+        <tr><td>Time to containment</td><td>${data.time_to_containment_s}s</td></tr>
+        <tr><td><b>Target node protected?</b></td><td><b>${data.node_protected ? 'YES' : 'no'}</b></td></tr>
+      </table>
+    `;
+  } catch (e) {
+    resultEl.innerHTML = '<div class="sub">Demo failed: ' + e + '</div>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Run Demo';
+  }
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
